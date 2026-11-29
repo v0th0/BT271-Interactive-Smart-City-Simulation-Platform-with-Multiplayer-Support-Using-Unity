@@ -1,5 +1,6 @@
 using UnityEngine;
 using Unity.Netcode;
+using Unity.Cinemachine;
 
 [RequireComponent(typeof(CapsuleCollider))]
 [RequireComponent(typeof(Rigidbody))]
@@ -44,7 +45,6 @@ public class PlayerMovement : NetworkBehaviour
     private CapsuleCollider capsule;
     private Rigidbody rb;
 
-    // Mouse look state
     private Camera playerCam;
     private float yaw;
     private float pitch;
@@ -82,11 +82,7 @@ public class PlayerMovement : NetworkBehaviour
     {
         float offsetX = clientId * spawnSpacing;
 
-        Vector3 rayOrigin = new Vector3(
-            offsetX,
-            spawnRayHeight,
-            0f
-        );
+        Vector3 rayOrigin = new Vector3(offsetX, spawnRayHeight, 0f);
 
         if (Physics.Raycast(
             rayOrigin,
@@ -97,30 +93,20 @@ public class PlayerMovement : NetworkBehaviour
             QueryTriggerInteraction.Ignore))
         {
             float halfHeight = capsule.bounds.extents.y;
-
-            float targetY =
-                hit.point.y + halfHeight + groundClearance;
-
-            Vector3 spawnPosition = new Vector3(
-                offsetX,
-                targetY,
-                0f
-            );
+            float targetY = hit.point.y + halfHeight + groundClearance;
 
             Debug.Log(
                 $"SPAWN RAY HIT | Client: {clientId} | " +
                 $"Ground: {hit.collider.name} | " +
-                $"Ground Y: {hit.point.y:F3} | " +
-                $"Spawn Y: {targetY:F3}"
+                $"Ground Y: {hit.point.y:F3} | Spawn Y: {targetY:F3}"
             );
 
-            return spawnPosition;
+            return new Vector3(offsetX, targetY, 0f);
         }
 
         Debug.LogWarning(
-            $"No Ground detected for Client {clientId} " +
-            $"at X={offsetX}, Z=0. Check the Ground layer, " +
-            "colliders, and spawn coordinates."
+            $"No Ground detected for Client {clientId} at X={offsetX}, Z=0. " +
+            "Check the Ground layer, colliders, and spawn coordinates."
         );
 
         return new Vector3(offsetX, 2f, 0f);
@@ -129,9 +115,7 @@ public class PlayerMovement : NetworkBehaviour
     private void ApplyColor(Color color)
     {
         if (rend != null)
-        {
             rend.material.color = color;
-        }
     }
 
     private void OnPlayerColorChanged(Color oldColor, Color newColor)
@@ -141,15 +125,11 @@ public class PlayerMovement : NetworkBehaviour
 
     private void SetupCamera()
     {
-        Camera playerCamera =
-            GetComponentInChildren<Camera>(true);
+        Camera playerCamera = GetComponentInChildren<Camera>(true);
 
         if (playerCamera == null)
         {
-            Debug.LogWarning(
-                "PlayerCamera was not found inside the Player prefab."
-            );
-
+            Debug.LogWarning("PlayerCamera was not found.");
             return;
         }
 
@@ -159,19 +139,57 @@ public class PlayerMovement : NetworkBehaviour
             return;
         }
 
+        // PlayerCamera stays ACTIVE because it is the Cinemachine tracking
+        // target (it carries the mouse-look pitch), but it must not render.
+        // The Gameplay Camera (Cinemachine Brain) is the only rendering camera.
         playerCamera.gameObject.SetActive(true);
-        playerCamera.tag = "MainCamera";
+        playerCamera.enabled = false;
 
-        // Mouse look setup
+        AudioListener listener = playerCamera.GetComponent<AudioListener>();
+        if (listener != null)
+            listener.enabled = false;
+
+        CinemachineBrain strayBrain = playerCamera.GetComponent<CinemachineBrain>();
+        if (strayBrain != null)
+            strayBrain.enabled = false;
+
         playerCam = playerCamera;
+
+        // Smooth visuals between physics steps so the camera does not stutter
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+
+        // Point PlayerCMCamera at the local PlayerCamera
+        GameObject playerCMObject = GameObject.Find("PlayerCMCamera");
+
+        if (playerCMObject != null)
+        {
+            CinemachineCamera playerCMCamera =
+                playerCMObject.GetComponent<CinemachineCamera>();
+
+            if (playerCMCamera != null)
+            {
+                playerCMCamera.Target.TrackingTarget = playerCamera.transform;
+                Debug.Log("PlayerCMCamera assigned to local PlayerCamera.");
+            }
+            else
+            {
+                Debug.LogWarning("CinemachineCamera component not found on PlayerCMCamera.");
+            }
+        }
+        else
+        {
+            Debug.LogWarning("PlayerCMCamera GameObject was not found.");
+        }
+
         yaw = transform.eulerAngles.y;
 
         pitch = playerCam.transform.localEulerAngles.x;
-        if (pitch > 180f) pitch -= 360f;   // convert 0..360 to -180..180
+        if (pitch > 180f)
+            pitch -= 360f;
 
         SetCursorLocked(true);
 
-        // Disable any other MainCamera in the scene
+        // Disable other MainCamera-tagged cameras, but never a Brain camera
         Camera[] cameras = FindObjectsByType<Camera>(
             FindObjectsInactive.Include,
             FindObjectsSortMode.None
@@ -179,12 +197,32 @@ public class PlayerMovement : NetworkBehaviour
 
         foreach (Camera cam in cameras)
         {
-            if (cam != playerCamera &&
-                cam.CompareTag("MainCamera"))
-            {
+            if (cam == playerCamera)
+                continue;
+
+            if (cam.GetComponent<CinemachineBrain>() != null)
+                continue;
+
+            if (cam.CompareTag("MainCamera"))
                 cam.gameObject.SetActive(false);
-            }
         }
+
+        foreach (Camera cam in cameras)
+        {
+            Debug.Log(
+                $"CAMERA | {cam.name} | active={cam.gameObject.activeInHierarchy} | " +
+                $"enabled={cam.enabled} | tag={cam.tag} | " +
+                $"brain={(cam.GetComponent<CinemachineBrain>() != null)}"
+            );
+        }
+
+        // Register local player with CameraModeManager (H / P switching)
+        CameraModeManager cameraManager = FindFirstObjectByType<CameraModeManager>();
+
+        if (cameraManager != null)
+            cameraManager.RegisterPlayer(this);
+        else
+            Debug.LogWarning("CameraModeManager was not found.");
     }
 
     private void Update()
@@ -192,7 +230,6 @@ public class PlayerMovement : NetworkBehaviour
         if (!IsOwner || rb == null)
             return;
 
-        // Esc toggles the mouse so you can click the Exit button
         if (Input.GetKeyDown(KeyCode.Escape))
             SetCursorLocked(!cursorLocked);
 
@@ -202,14 +239,10 @@ public class PlayerMovement : NetworkBehaviour
         float moveX = Input.GetAxis("Horizontal");
         float moveZ = Input.GetAxis("Vertical");
 
-        // Move relative to where the player is facing
         Vector3 movement =
             (transform.right * moveX + transform.forward * moveZ).normalized;
 
-        rb.MovePosition(
-            rb.position +
-            movement * moveSpeed * Time.deltaTime
-        );
+        rb.MovePosition(rb.position + movement * moveSpeed * Time.deltaTime);
     }
 
     private void HandleMouseLook()
@@ -217,12 +250,11 @@ public class PlayerMovement : NetworkBehaviour
         float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
         float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
 
-        // Left/right turns the player body
         yaw += mouseX;
         rb.rotation = Quaternion.Euler(0f, yaw, 0f);
 
-        // Up/down tilts only the camera
         pitch = Mathf.Clamp(pitch - mouseY, minPitch, maxPitch);
+
         if (playerCam != null)
             playerCam.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
     }
@@ -230,13 +262,15 @@ public class PlayerMovement : NetworkBehaviour
     private void SetCursorLocked(bool locked)
     {
         cursorLocked = locked;
+
         Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible = !locked;
     }
 
     public override void OnNetworkDespawn()
     {
-        if (IsOwner) SetCursorLocked(false);
+        if (IsOwner)
+            SetCursorLocked(false);
 
         playerColor.OnValueChanged -= OnPlayerColorChanged;
     }

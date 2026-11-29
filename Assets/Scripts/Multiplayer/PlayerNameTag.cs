@@ -1,6 +1,7 @@
 using UnityEngine;
 using Unity.Netcode;
 using Unity.Collections;
+using Unity.Cinemachine;
 using TMPro;
 
 public class PlayerNameTag : NetworkBehaviour
@@ -9,8 +10,7 @@ public class PlayerNameTag : NetworkBehaviour
     [SerializeField] private TextMeshPro nameLabel;
 
     [SerializeField]
-    private Vector3 labelOffset =
-        new Vector3(0f, 2.2f, 0f);
+    private Vector3 labelOffset = new Vector3(0f, 2.2f, 0f);
 
     private NetworkVariable<FixedString32Bytes> playerName =
         new NetworkVariable<FixedString32Bytes>(
@@ -19,25 +19,18 @@ public class PlayerNameTag : NetworkBehaviour
             NetworkVariableWritePermission.Owner
         );
 
+    private Camera viewCamera;
+
     public override void OnNetworkSpawn()
     {
-        // Owner sends their name
         if (IsOwner)
-        {
-            playerName.Value =
-                NetworkUIButtons.LocalPlayerName;
-        }
+            playerName.Value = NetworkUIButtons.LocalPlayerName;
 
-        // Display current name
         UpdateNameLabel(playerName.Value);
-
-        // Listen for name changes
         playerName.OnValueChanged += OnPlayerNameChanged;
     }
 
-    private void OnPlayerNameChanged(
-        FixedString32Bytes oldName,
-        FixedString32Bytes newName)
+    private void OnPlayerNameChanged(FixedString32Bytes oldName, FixedString32Bytes newName)
     {
         UpdateNameLabel(newName);
     }
@@ -45,9 +38,7 @@ public class PlayerNameTag : NetworkBehaviour
     private void UpdateNameLabel(FixedString32Bytes newName)
     {
         if (nameLabel != null)
-        {
             nameLabel.text = newName.ToString();
-        }
     }
 
     private void LateUpdate()
@@ -55,16 +46,17 @@ public class PlayerNameTag : NetworkBehaviour
         if (nameLabel == null)
             return;
 
-        if (Camera.main == null)
-            return;
+        if (viewCamera == null)
+        {
+            CinemachineBrain brain = FindFirstObjectByType<CinemachineBrain>();
+            viewCamera = brain != null ? brain.OutputCamera : Camera.main;
 
-        // Keep the name above the player
-        nameLabel.transform.position =
-            transform.position + labelOffset;
+            if (viewCamera == null)
+                return;
+        }
 
-        // Make the name face the camera
-        nameLabel.transform.rotation =
-            Camera.main.transform.rotation;
+        nameLabel.transform.position = transform.position + labelOffset;
+        nameLabel.transform.rotation = viewCamera.transform.rotation;
     }
 
     public override void OnNetworkDespawn()
