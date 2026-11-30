@@ -2,12 +2,14 @@ using UnityEngine;
 using Unity.Netcode;
 using Unity.Cinemachine;
 
-[RequireComponent(typeof(CapsuleCollider))]
 [RequireComponent(typeof(Rigidbody))]
 public class PlayerMovement : NetworkBehaviour
 {
     [Header("Movement")]
     [SerializeField] private float moveSpeed = 5f;
+
+    [Header("Player Height")]
+    [SerializeField] private float playerHeight = 2f;
 
     [Header("Mouse Look")]
     [SerializeField] private float mouseSensitivity = 2f;
@@ -42,8 +44,8 @@ public class PlayerMovement : NetworkBehaviour
         );
 
     private Renderer rend;
-    private CapsuleCollider capsule;
     private Rigidbody rb;
+    private Animator animator;
 
     private Camera playerCam;
     private float yaw;
@@ -53,8 +55,8 @@ public class PlayerMovement : NetworkBehaviour
     private void Awake()
     {
         rend = GetComponent<Renderer>();
-        capsule = GetComponent<CapsuleCollider>();
         rb = GetComponent<Rigidbody>();
+        animator = GetComponentInChildren<Animator>();
     }
 
     public override void OnNetworkSpawn()
@@ -82,7 +84,11 @@ public class PlayerMovement : NetworkBehaviour
     {
         float offsetX = clientId * spawnSpacing;
 
-        Vector3 rayOrigin = new Vector3(offsetX, spawnRayHeight, 0f);
+        Vector3 rayOrigin = new Vector3(
+            offsetX,
+            spawnRayHeight,
+            0f
+        );
 
         if (Physics.Raycast(
             rayOrigin,
@@ -92,16 +98,23 @@ public class PlayerMovement : NetworkBehaviour
             groundLayer,
             QueryTriggerInteraction.Ignore))
         {
-            float halfHeight = capsule.bounds.extents.y;
-            float targetY = hit.point.y + halfHeight + groundClearance;
+            float halfHeight = playerHeight * 0.5f;
+
+            float targetY =
+                hit.point.y + halfHeight + groundClearance;
 
             Debug.Log(
                 $"SPAWN RAY HIT | Client: {clientId} | " +
                 $"Ground: {hit.collider.name} | " +
-                $"Ground Y: {hit.point.y:F3} | Spawn Y: {targetY:F3}"
+                $"Ground Y: {hit.point.y:F3} | " +
+                $"Spawn Y: {targetY:F3}"
             );
 
-            return new Vector3(offsetX, targetY, 0f);
+            return new Vector3(
+                offsetX,
+                targetY,
+                0f
+            );
         }
 
         Debug.LogWarning(
@@ -139,27 +152,31 @@ public class PlayerMovement : NetworkBehaviour
             return;
         }
 
-        // PlayerCamera stays ACTIVE because it is the Cinemachine tracking
-        // target (it carries the mouse-look pitch), but it must not render.
-        // The Gameplay Camera (Cinemachine Brain) is the only rendering camera.
+        // Keep PlayerCamera active as the Cinemachine tracking target.
+        // Disable its actual rendering.
         playerCamera.gameObject.SetActive(true);
         playerCamera.enabled = false;
 
-        AudioListener listener = playerCamera.GetComponent<AudioListener>();
+        AudioListener listener =
+            playerCamera.GetComponent<AudioListener>();
+
         if (listener != null)
             listener.enabled = false;
 
-        CinemachineBrain strayBrain = playerCamera.GetComponent<CinemachineBrain>();
+        CinemachineBrain strayBrain =
+            playerCamera.GetComponent<CinemachineBrain>();
+
         if (strayBrain != null)
             strayBrain.enabled = false;
 
         playerCam = playerCamera;
 
-        // Smooth visuals between physics steps so the camera does not stutter
+        // Smooth Rigidbody movement for camera tracking.
         rb.interpolation = RigidbodyInterpolation.Interpolate;
 
-        // Point PlayerCMCamera at the local PlayerCamera
-        GameObject playerCMObject = GameObject.Find("PlayerCMCamera");
+        // Assign the local PlayerCamera to PlayerCMCamera.
+        GameObject playerCMObject =
+            GameObject.Find("PlayerCMCamera");
 
         if (playerCMObject != null)
         {
@@ -168,28 +185,38 @@ public class PlayerMovement : NetworkBehaviour
 
             if (playerCMCamera != null)
             {
-                playerCMCamera.Target.TrackingTarget = playerCamera.transform;
-                Debug.Log("PlayerCMCamera assigned to local PlayerCamera.");
+                playerCMCamera.Target.TrackingTarget =
+                    playerCamera.transform;
+
+                Debug.Log(
+                    "PlayerCMCamera assigned to local PlayerCamera."
+                );
             }
             else
             {
-                Debug.LogWarning("CinemachineCamera component not found on PlayerCMCamera.");
+                Debug.LogWarning(
+                    "CinemachineCamera component not found on PlayerCMCamera."
+                );
             }
         }
         else
         {
-            Debug.LogWarning("PlayerCMCamera GameObject was not found.");
+            Debug.LogWarning(
+                "PlayerCMCamera GameObject was not found."
+            );
         }
 
         yaw = transform.eulerAngles.y;
 
         pitch = playerCam.transform.localEulerAngles.x;
+
         if (pitch > 180f)
             pitch -= 360f;
 
         SetCursorLocked(true);
 
-        // Disable other MainCamera-tagged cameras, but never a Brain camera
+        // Disable other MainCamera-tagged cameras,
+        // but never disable a Cinemachine Brain camera.
         Camera[] cameras = FindObjectsByType<Camera>(
             FindObjectsInactive.Include,
             FindObjectsSortMode.None
@@ -210,19 +237,26 @@ public class PlayerMovement : NetworkBehaviour
         foreach (Camera cam in cameras)
         {
             Debug.Log(
-                $"CAMERA | {cam.name} | active={cam.gameObject.activeInHierarchy} | " +
-                $"enabled={cam.enabled} | tag={cam.tag} | " +
+                $"CAMERA | {cam.name} | " +
+                $"active={cam.gameObject.activeInHierarchy} | " +
+                $"enabled={cam.enabled} | " +
+                $"tag={cam.tag} | " +
                 $"brain={(cam.GetComponent<CinemachineBrain>() != null)}"
             );
         }
 
-        // Register local player with CameraModeManager (H / P switching)
-        CameraModeManager cameraManager = FindFirstObjectByType<CameraModeManager>();
+        // Register local player with CameraModeManager (H / P switching).
+        CameraModeManager cameraManager =
+            FindFirstObjectByType<CameraModeManager>();
 
         if (cameraManager != null)
+        {
             cameraManager.RegisterPlayer(this);
+        }
         else
+        {
             Debug.LogWarning("CameraModeManager was not found.");
+        }
     }
 
     private void Update()
@@ -240,30 +274,62 @@ public class PlayerMovement : NetworkBehaviour
         float moveZ = Input.GetAxis("Vertical");
 
         Vector3 movement =
-            (transform.right * moveX + transform.forward * moveZ).normalized;
+            (transform.right * moveX +
+             transform.forward * moveZ).normalized;
 
-        rb.MovePosition(rb.position + movement * moveSpeed * Time.deltaTime);
+        // Walking animation control
+        if (animator != null)
+        {
+            bool isMoving =
+                Mathf.Abs(moveX) > 0.01f ||
+                Mathf.Abs(moveZ) > 0.01f;
+
+            animator.speed = isMoving ? 1f : 0f;
+        }
+
+        rb.MovePosition(
+            rb.position +
+            movement * moveSpeed * Time.deltaTime
+        );
     }
 
     private void HandleMouseLook()
     {
-        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
-        float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
+        float mouseX =
+            Input.GetAxis("Mouse X") * mouseSensitivity;
+
+        float mouseY =
+            Input.GetAxis("Mouse Y") * mouseSensitivity;
 
         yaw += mouseX;
-        rb.rotation = Quaternion.Euler(0f, yaw, 0f);
 
-        pitch = Mathf.Clamp(pitch - mouseY, minPitch, maxPitch);
+        rb.rotation = Quaternion.Euler(
+            0f,
+            yaw,
+            0f
+        );
+
+        pitch = Mathf.Clamp(
+            pitch - mouseY,
+            minPitch,
+            maxPitch
+        );
 
         if (playerCam != null)
-            playerCam.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+        {
+            playerCam.transform.localRotation =
+                Quaternion.Euler(pitch, 0f, 0f);
+        }
     }
 
     private void SetCursorLocked(bool locked)
     {
         cursorLocked = locked;
 
-        Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
+        Cursor.lockState = locked
+            ? CursorLockMode.Locked
+            : CursorLockMode.None;
+
         Cursor.visible = !locked;
     }
 

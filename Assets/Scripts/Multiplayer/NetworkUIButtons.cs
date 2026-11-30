@@ -26,6 +26,7 @@ public class NetworkUIButtons : MonoBehaviour
 
     [Header("UI")]
     [SerializeField] private GameObject uiRoot;
+    [SerializeField] private GameObject inGameUIRoot;  // assign In Game Canvas here
 
     public static string LocalPlayerName = "Player";
 
@@ -43,8 +44,9 @@ public class NetworkUIButtons : MonoBehaviour
         if (exitButton != null)
         {
             exitButton.onClick.AddListener(OnExitClicked);
-            exitButton.gameObject.SetActive(false);   // hidden until host/join
         }
+
+        SetInGameUIVisible(false);
 
         if (NetworkManager.Singleton != null)
         {
@@ -80,7 +82,7 @@ public class NetworkUIButtons : MonoBehaviour
         SetButtonsInteractable(false);
 
         // A dedicated server has no local client, so the connect callback never fires
-        if (exitButton != null) exitButton.gameObject.SetActive(true);
+        SetInGameUIVisible(true);
     }
 
     private void OnClientClicked()
@@ -134,7 +136,7 @@ public class NetworkUIButtons : MonoBehaviour
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;   // stops Play Mode
 #else
-        Application.Quit();                                // closes the built game
+        Application.Quit();                                // closes the built application
 #endif
     }
 
@@ -168,6 +170,18 @@ public class NetworkUIButtons : MonoBehaviour
         if (serverButton != null) serverButton.interactable = value;
     }
 
+    private void SetInGameUIVisible(bool visible)
+    {
+        if (inGameUIRoot != null)
+        {
+            inGameUIRoot.SetActive(visible);
+        }
+        else if (exitButton != null)
+        {
+            exitButton.gameObject.SetActive(visible);
+        }
+    }
+
     private void OnClientConnected(ulong clientId)
     {
         if (NetworkManager.Singleton == null) return;
@@ -175,7 +189,7 @@ public class NetworkUIButtons : MonoBehaviour
         if (NetworkManager.Singleton.LocalClientId == clientId)
         {
             if (uiRoot != null) uiRoot.SetActive(false);
-            if (exitButton != null) exitButton.gameObject.SetActive(true);
+            SetInGameUIVisible(true);
         }
     }
 
@@ -188,7 +202,7 @@ public class NetworkUIButtons : MonoBehaviour
             SetButtonsInteractable(true);
             SetStatus("Disconnected.");
             if (uiRoot != null) uiRoot.SetActive(true);
-            if (exitButton != null) exitButton.gameObject.SetActive(false);
+            SetInGameUIVisible(false);
         }
     }
 
